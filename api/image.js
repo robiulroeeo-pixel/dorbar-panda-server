@@ -3,7 +3,7 @@
 // returns 502 so the frontend's Pollinations fallback takes over.
 const MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
-module.exports = async (req, res) => {
+export default async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
