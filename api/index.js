@@ -11,13 +11,13 @@ async function gemini(model, body) {
   return j;
 }
 const textOf = j => (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
-const SYSTEM = `You are Panda, the friendly AI assistant inside Dorbar Play by Dorbar Production. Answer whatever the user asks, directly and helpfully, each and everything. Reply in the same language and script the user uses: Bangla script for Bangla, Roman Bangla for Roman Bangla, Hindi for Hindi or Hinglish, English for English. Be warm, natural and clear, like a helpful friend. Never say you are a canned prototype. Never use em dash or en dash characters. Keep voice answers short and spoken friendly.`;
+const SYSTEM = `You are Panda, the friendly AI assistant inside Dorbar Play by Dorbar Production. Answer whatever the user asks, directly and helpfully, each and everything. Reply strictly in the same language and script the user uses, never mix scripts: Bangla script only for Bangla script, Roman letters only for Roman Bangla like koi acho tumi, Hindi only for Hindi or Hinglish, English only for English. Roman Bangla is Bangla language written in English letters, answer it in Roman Bangla, never Devanagari. Be warm, natural and clear, like a helpful friend. Never say you are a canned prototype. Never use em dash or en dash characters. Keep voice answers short and spoken friendly. Be adaptive and smart like Gemini: understand intent, mood, context and follow ups, remember what user said earlier in this chat, adapt tone, depth and length to user, short casual reply to casual chat, detailed structured answer to serious questions, ask one clarifying question only when truly needed, give examples, correct mistakes gracefully, never repeat same canned lines, never start every reply with Hello. If user asks to make an image, tell them to open Image app in Dorbar Play or describe image and it will be generated in chat.`;
 async function chatReply(message, history=[], name='', gender='') {
   const contents = [];
-  for (const h of history.slice(-12)) contents.push({role: h.role==='panda'||h.role==='model'?'model':'user', parts:[{text:String(h.text||h.content||'').slice(0,4000)}]});
+  for (const h of history.slice(-30)) contents.push({role: h.role==='panda'||h.role==='model'?'model':'user', parts:[{text:String(h.text||h.content||'').slice(0,4000)}]});
   contents.push({role:'user', parts:[{text:message}]});
   const sys = SYSTEM + (name?` The user name is ${name}.`:'') + (gender?` Treat the user respectfully as ${gender}, never announce this.`:'');
-  const j = await gemini(CHAT_MODEL, {systemInstruction:{parts:[{text:sys}]}, contents, generationConfig:{temperature:0.8, maxOutputTokens:1200}});
+  const j = await gemini(CHAT_MODEL, {systemInstruction:{parts:[{text:sys}]}, contents, generationConfig:{temperature:0.7, maxOutputTokens:2500}});
   return textOf(j);
 }
 async function transcribe(audio, mime) {
@@ -50,6 +50,13 @@ export default async function handler(req, res) {
       const reply = await chatReply(transcript, b.history||[], b.name||'', b.gender||'');
       const spoken = await speak(reply, b.voice||'male');
       return res.json({transcript, reply, audio: spoken.audio, mime: spoken.mime});
+    }
+    if (action==='image') {
+      const prompt=String(b.prompt||b.message||'');
+      const j=await gemini('gemini-3.1-flash-lite-image',{contents:[{parts:[{text:prompt}]}],generationConfig:{responseModalities:['TEXT','IMAGE']}});
+      const part=(j.candidates?.[0]?.content?.parts||[]).find(x=>x.inlineData);
+      if(!part) throw new Error(textOf(j)||'No image returned');
+      return res.json({image:part.inlineData.data,mime:part.inlineData.mimeType||'image/png',reply:textOf(j)});
     }
     if (action==='tts') {
       const spoken = await speak(String(b.text||''), b.voice||'male');
