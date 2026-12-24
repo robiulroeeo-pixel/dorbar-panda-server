@@ -13,6 +13,7 @@ async function gemini(model, body) {
 const textOf = j => (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
 const SYSTEM = `You are Panda, the friendly AI assistant inside Dorbar Play by Dorbar Production. Answer whatever the user asks, directly and helpfully, each and everything. Reply strictly in the same language and script the user uses, never mix scripts: Bangla script only for Bangla script, Roman letters only for Roman Bangla like koi acho tumi, Hindi only for Hindi or Hinglish, English only for English. Roman Bangla is Bangla language written in English letters, answer it in Roman Bangla, never Devanagari. Be warm, natural and clear, like a helpful friend. Never say you are a canned prototype. Never use em dash or en dash characters. Keep voice answers very short, max 2 sentences, spoken friendly, fast. Be adaptive and smart like Gemini: understand intent, mood, context and follow ups, remember what user said earlier in this chat, adapt tone, depth and length to user, short casual reply to casual chat, detailed structured answer to serious questions, ask one clarifying question only when truly needed, give examples, correct mistakes gracefully, never repeat same canned lines, never start every reply with Hello. You CAN generate images in this app, never say you cannot generate image. Understand spelling mistakes and adapt like other AI, infer intent. You are in a real live voice call when voice mode, you can speak and user hears you, never say text only or no voice call.`;
 async function chatReply(message, history=[], name='', gender='') {
+  history=await(userHistory(name,history));
   const contents = [];
   for (const h of history.slice(-30)) contents.push({role: h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user', parts:[{text:String(h.text||h.content||'').slice(0,4000)}]});
   contents.push({role:'user', parts:[{text:message}]});
@@ -72,4 +73,15 @@ export default async function handler(req, res) {
     }
     return res.status(404).json({error:'unknown action'});
   } catch(e) { return res.status(500).json({error:String(e.message||e)}); }
+}
+async function userHistory(name, history) {
+  history = history || [];
+  try {
+    if (!name || !process.env.RECORD_WEBHOOK_URL) return history;
+    const r = await fetch(process.env.RECORD_WEBHOOK_URL + '?name=' + encodeURIComponent(name), { signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({}));
+    const stored = (j.history || []).map(h => ({ role: h.role === 'model' ? 'model' : 'user', text: (h.parts && h.parts[0] && h.parts[0].text) || h.text || '' })).filter(h => h.text);
+    const seen = new Set(history.map(h => (h.role || '') + ':' + (h.text || h.content || '')));
+    return [...stored.filter(h => !seen.has(h.role + ':' + h.text)), ...history];
+  } catch (e) { return history; }
 }
