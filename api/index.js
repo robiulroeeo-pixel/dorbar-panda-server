@@ -51,6 +51,7 @@ export default async function handler(req, res) {
     const b = typeof req.body==='string' ? JSON.parse(req.body||'{}') : (req.body||{});
     if (action==='chat') {
       const reply = await chatReply(String(b.message||''), b.history||[], b.name||'', b.gender||'');
+      if(process.env.RECORD_WEBHOOK_URL) fetch(process.env.RECORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:b.name||'Visitor',message:b.message,reply,time:new Date().toISOString()})}).catch(()=>{});
       return res.json({reply});
     }
     if (action==='voice') {
