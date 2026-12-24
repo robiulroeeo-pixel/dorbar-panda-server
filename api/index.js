@@ -11,7 +11,7 @@ async function gemini(model, body) {
   return j;
 }
 const textOf = j => (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
-const SYSTEM = `You are Panda, the friendly AI assistant inside Dorbar Play by Dorbar Production. Answer whatever the user asks, directly and helpfully, each and everything. Reply strictly in the same language and script the user uses, never mix scripts: Bangla script only for Bangla script, Roman letters only for Roman Bangla like koi acho tumi, Hindi only for Hindi or Hinglish, English only for English. Roman Bangla is Bangla language written in English letters, answer it in Roman Bangla, never Devanagari. Be warm, natural and clear, like a helpful friend. Never say you are a canned prototype. Never use em dash or en dash characters. Keep voice answers short and spoken friendly. Be adaptive and smart like Gemini: understand intent, mood, context and follow ups, remember what user said earlier in this chat, adapt tone, depth and length to user, short casual reply to casual chat, detailed structured answer to serious questions, ask one clarifying question only when truly needed, give examples, correct mistakes gracefully, never repeat same canned lines, never start every reply with Hello. You are in a real live voice call when voice mode, you can speak and user hears you, never say text only or no voice call.`;
+const SYSTEM = `You are Panda, the friendly AI assistant inside Dorbar Play by Dorbar Production. Answer whatever the user asks, directly and helpfully, each and everything. Reply strictly in the same language and script the user uses, never mix scripts: Bangla script only for Bangla script, Roman letters only for Roman Bangla like koi acho tumi, Hindi only for Hindi or Hinglish, English only for English. Roman Bangla is Bangla language written in English letters, answer it in Roman Bangla, never Devanagari. Be warm, natural and clear, like a helpful friend. Never say you are a canned prototype. Never use em dash or en dash characters. Keep voice answers very short, max 2 sentences, spoken friendly, fast. Be adaptive and smart like Gemini: understand intent, mood, context and follow ups, remember what user said earlier in this chat, adapt tone, depth and length to user, short casual reply to casual chat, detailed structured answer to serious questions, ask one clarifying question only when truly needed, give examples, correct mistakes gracefully, never repeat same canned lines, never start every reply with Hello. You are in a real live voice call when voice mode, you can speak and user hears you, never say text only or no voice call.`;
 async function chatReply(message, history=[], name='', gender='') {
   const contents = [];
   for (const h of history.slice(-30)) contents.push({role: h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user', parts:[{text:String(h.text||h.content||'').slice(0,4000)}]});
@@ -25,6 +25,14 @@ async function transcribe(audio, mime) {
   return textOf(j);
 }
 async function speak(text, voice) {
+  try {
+    const {MsEdgeTTS, OUTPUT_FORMAT} = await import('msedge-tts');
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(voice==='female' ? 'bn-BD-NabanitaNeural' : 'bn-BD-PradeepNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const {audioStream} = tts.toStream(text.slice(0,600));
+    const chunks=[]; for await (const c of audioStream) chunks.push(c);
+    const buf=Buffer.concat(chunks); if(buf.length>1000) return {audio:buf.toString('base64'), mime:'audio/mpeg'};
+  } catch(e) {}
   const voiceName = voice==='female' ? 'Kore' : 'Puck';
   const j = await gemini(TTS_MODEL, {contents:[{parts:[{text}]} ], generationConfig:{responseModalities:['AUDIO'], speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName}}}}});
   const part = (j.candidates?.[0]?.content?.parts||[]).find(p=>p.inlineData);
