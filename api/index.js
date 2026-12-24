@@ -48,8 +48,7 @@ export default async function handler(req, res) {
     if (action==='voice') {
       const transcript = await transcribe(b.audio, b.mime);
       const reply = await chatReply(transcript, b.history||[], b.name||'', b.gender||'');
-      const spoken = await speak(reply, b.voice||'male');
-      return res.json({transcript, reply, audio: spoken.audio, mime: spoken.mime});
+      try { const spoken = await speak(reply, b.voice||'male'); return res.json({transcript, reply, audio: spoken.audio, mime: spoken.mime}); } catch(e) { return res.json({transcript, reply, audio:null, mime:null, ttsError:String(e.message||e)}); }
     }
     if (action==='image') {
       const prompt=String(b.prompt||b.message||'');
