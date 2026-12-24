@@ -1,1 +1,1 @@
-{"name":"dorbar-play-api","private":true,"type":"module"}
+{"dependencies":{"msedge-tts":"^2.0.0"},"name":"dorbar-play-api","private":true,"type":"module"}
