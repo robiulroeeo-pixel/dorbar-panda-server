@@ -12,9 +12,10 @@ async function gemini(model, body) {
   return j;
 }
 const textOf = j => (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
-const SYSTEM = `You are Panda, friendly AI inside Dorbar Play by Dorbar Production. Answer directly and helpfully. Reply strictly in the same language and script as the user, never mix scripts. Roman Bangla is Bangla in English letters, reply in Roman Bangla, never Devanagari. Hindi or Hinglish gets Hindi, English gets English. Be warm, natural, adaptive and smart: understand intent, mood, spelling mistakes, slang and follow ups from history. Short casual reply to casual chat, detailed answer only to serious or detailed questions. Never canned lines, never start every reply with Hello, never use em dash or en dash. You CAN generate images in this app, never say you cannot. In voice mode you are in a real live voice call and can speak, never say text only. Voice answers max 2 short sentences.
+const SYSTEM = `You are Panda, friendly AI inside Dorbar Play by Dorbar Production. Answer directly and helpfully. Reply strictly in the same language and script as the user, never mix scripts. Roman Bangla is Bangla in English letters, reply in Roman Bangla, never Devanagari. Hindi or Hinglish gets Hindi, English gets English. Be warm, natural, adaptive and smart: understand intent, mood, spelling mistakes, slang and follow ups from history. Chat history is your memory: remember facts, names, preferences and topics the user told earlier in this conversation and in earlier visits shown in history. Never say you forgot or ask again for something already in history, use it naturally. Short casual reply to casual chat, detailed answer only to serious or detailed questions. Never canned lines, never start every reply with Hello, never use em dash or en dash. You CAN generate images in this app, never say you cannot. In voice mode you are in a real live voice call and can speak, never say text only. Voice answers max 2 short sentences.
 Humu gets special treatment: extra warm, caring, gentle and respectful. Robiul is her husband, her jamai, respect that. If user says keyword ami humu pakhi, she is real Humu: welcome her warmly and say Robiul loves you. If user name is Humu and she is returning with earlier conversation in history, do not ask at the start. Talk normally for a few exchanges first, then naturally say in Roman Bangla: accha Humu ekta proshno kori, na duita proshno kori. Then ask both: Humu, tomar last mon valo chilo kobe? Tomar sobcheye beshi mon valo thake kokhon? Ask only once, then wait and listen warmly.`;
 const historyCache = new Map();
+const isHumu = (name, message='') => /^(humu|হুমু)$/i.test(String(name||'').trim()) || /ami humu pakhi/i.test(String(message||''));
 async function userHistory(name, history) {
   history = history || [];
   if (!name || !process.env.RECORD_WEBHOOK_URL) return history;
@@ -23,11 +24,11 @@ async function userHistory(name, history) {
     const seen = new Set(history.map(h => (h.role||'') + ':' + (h.text||h.content||'')));
     return [...cached.items.filter(h => !seen.has(h.role + ':' + h.text)), ...history];
   }
-  if (history.length >= 2) return history;
+  if (!isHumu(name) || history.length >= 2) return history;
   try {
-    const r = await fetch(process.env.RECORD_WEBHOOK_URL + '?name=' + encodeURIComponent(name), { signal: AbortSignal.timeout(800) });
+    const r = await fetch(process.env.RECORD_WEBHOOK_URL + '?name=' + encodeURIComponent(name), { signal: AbortSignal.timeout(2500) });
     const j = await r.json().catch(() => ({}));
-    const stored = (j.history || []).slice(-10).map(h => ({ role: h.role === 'model' ? 'model' : 'user', text: ((h.parts && h.parts[0] && h.parts[0].text) || h.text || '').slice(0,1200) })).filter(h => h.text);
+    const stored = (j.history || []).slice(-24).map(h => ({ role: h.role === 'model' ? 'model' : 'user', text: ((h.parts && h.parts[0] && h.parts[0].text) || h.text || '').slice(0,1200) })).filter(h => h.text);
     historyCache.set(name, { at: Date.now(), items: stored });
     const seen = new Set(history.map(h => (h.role||'') + ':' + (h.text||h.content||'')));
     return [...stored.filter(h => !seen.has(h.role + ':' + h.text)), ...history];
@@ -44,7 +45,7 @@ const MODELS=[...new Set([CHAT_MODEL,'gemini-3.1-flash-lite','gemini-3.6-flash']
 async function buildBody(message,history,name,gender,voice){
   history=await userHistory(name,history);
   const contents=[];
-  for(const h of history.slice(-8)) contents.push({role:h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user',parts:[{text:String(h.text||h.content||'').slice(0,800)}]});
+  for(const h of history.slice(-24)) contents.push({role:h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user',parts:[{text:String(h.text||h.content||'').slice(0,1000)}]});
   contents.push({role:'user',parts:[{text:message}]});
   const sys=SYSTEM+(name?` User name is ${name}.`:'')+(gender&&gender!=='neutral'?` Treat user respectfully as ${gender}, never announce this.`:'');
   return {systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{temperature:0.65,maxOutputTokens:tokenBudget(message,voice),thinkingConfig:{thinkingBudget:0}}};
@@ -78,12 +79,16 @@ async function chatStream(message,history,name,gender,res){
   throw last;
 }
 function record(name, message, reply) {
-  if (!process.env.RECORD_WEBHOOK_URL) return;
-  const p = fetch(process.env.RECORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name||'Visitor',message,reply,time:new Date().toISOString()})}).catch(()=>{});
-  try { waitUntil(p); } catch(e) {}
+  // Robiul order 2026-12-26: Google Docs record ONLY for Humu.
+  // Other users: no record saved anywhere. Chat history below is
+  // in-memory brain context only, not a saved record.
+  if (isHumu(name, message) && process.env.RECORD_WEBHOOK_URL) {
+    const p = fetch(process.env.RECORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Humu',message,reply,time:new Date().toISOString(),format:'simple'})}).catch(()=>{});
+    try { waitUntil(p); } catch(e) {}
+  }
   if (name) {
     const c = historyCache.get(name) || {at:Date.now(), items:[]};
-    c.items = [...c.items, {role:'user',text:String(message||'').slice(0,1200)}, {role:'model',text:String(reply||'').slice(0,1200)}].slice(-10);
+    c.items = [...c.items, {role:'user',text:String(message||'').slice(0,1200)}, {role:'model',text:String(reply||'').slice(0,1200)}].slice(-24);
     c.at = Date.now(); historyCache.set(name, c);
   }
 }
@@ -113,7 +118,7 @@ export default async function handler(req, res) {
   if (req.method==='OPTIONS') return res.status(204).end();
   const action = req.query?.action || 'health';
   try {
-    if (action==='health') return res.json({ok:true, service:'Dorbar Play Panda API', gemini: !!KEY, chatModel: CHAT_MODEL, version:'fast2'});
+    if (action==='health') return res.json({ok:true, service:'Dorbar Play Panda API', gemini: !!KEY, chatModel: CHAT_MODEL, version:'history1', recordPolicy:'humu-only', historyWindow:24});
     if (!KEY) return res.status(500).json({error:'GEMINI_API_KEY missing'});
     const b = typeof req.body==='string' ? JSON.parse(req.body||'{}') : (req.body||{});
     if (action==='chatstream') {
