@@ -8,7 +8,7 @@ async function gemini(model, body) {
     method: 'POST', headers: {'Content-Type':'application/json','x-goog-api-key':KEY}, body: JSON.stringify(body)
   });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message || ('Gemini '+r.status));
+  if (!r.ok) { const e=new Error(j.error?.message || ('Gemini '+r.status)); e.status=r.status; throw e; }
   return j;
 }
 const textOf = j => (j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
@@ -38,17 +38,44 @@ function tokenBudget(message, voice) {
   const m = String(message||'');
   if (m.length > 220 || /explain|details|bistarito|বিস্তারিত|list|plan|code|essay|golpo|story|কবিতা|poem/i.test(m)) return 1400;
   if (m.length > 70) return 700;
-  return 350;
+  return 220;
 }
-async function chatReply(message, history=[], name='', gender='', voice=false) {
-  history = await userHistory(name, history);
-  const contents = [];
-  for (const h of history.slice(-10)) contents.push({role: h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user', parts:[{text:String(h.text||h.content||'').slice(0,1200)}]});
-  contents.push({role:'user', parts:[{text:message}]});
-  const sys = SYSTEM + (name?` User name is ${name}.`:'') + (gender && gender!=='neutral'?` Treat user respectfully as ${gender}, never announce this.`:'');
-  const body = {systemInstruction:{parts:[{text:sys}]}, contents, generationConfig:{temperature:0.65, maxOutputTokens:tokenBudget(message, voice), thinkingConfig:{thinkingBudget:0}}};
-  try { return textOf(await gemini(CHAT_MODEL, body)); }
-  catch(e) { delete body.generationConfig.thinkingConfig; return textOf(await gemini(CHAT_MODEL, body)); }
+const MODELS=[...new Set([CHAT_MODEL,'gemini-2.5-flash-lite','gemini-2.0-flash-lite'])];
+async function buildBody(message,history,name,gender,voice){
+  history=await userHistory(name,history);
+  const contents=[];
+  for(const h of history.slice(-8)) contents.push({role:h.role==='panda'||h.role==='model'||h.role==='assistant'?'model':'user',parts:[{text:String(h.text||h.content||'').slice(0,800)}]});
+  contents.push({role:'user',parts:[{text:message}]});
+  const sys=SYSTEM+(name?` User name is ${name}.`:'')+(gender&&gender!=='neutral'?` Treat user respectfully as ${gender}, never announce this.`:'');
+  return {systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{temperature:0.65,maxOutputTokens:tokenBudget(message,voice),thinkingConfig:{thinkingBudget:0}}};
+}
+const retryableModel=e=>e.status===429||e.status===503||/quota|rate.?limit|resource_exhausted|overloaded/i.test(String(e.message||e));
+async function chatReply(message,history=[],name='',gender='',voice=false){
+  const body=await buildBody(message,history,name,gender,voice);
+  let last;
+  for(const model of MODELS){
+    try{ return textOf(await gemini(model,body)); }
+    catch(e){ last=e;
+      if(/thinking/i.test(String(e.message||e))){ const b2=JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; return textOf(await gemini(model,b2)); }
+      if(!retryableModel(e)) throw e;
+    }
+  }
+  throw last;
+}
+async function chatStream(message,history,name,gender,res){
+  const body=await buildBody(message,history,name,gender,false);
+  let last;
+  for(const model of MODELS){
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':KEY},body:JSON.stringify(body)});
+    if(!r.ok){ const j=await r.json().catch(()=>({})); const e=new Error(j.error?.message||('Gemini '+r.status)); e.status=r.status; last=e; if(retryableModel(e)) continue; throw e; }
+    res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-cache','Access-Control-Allow-Origin':'*'});
+    const reader=r.body.getReader(); const dec=new TextDecoder(); let buf='',full='';
+    while(true){ const {done,value}=await reader.read(); if(done)break; buf+=dec.decode(value,{stream:true});
+      let i; while((i=buf.indexOf('\n'))>=0){ const line=buf.slice(0,i).trim(); buf=buf.slice(i+1);
+        if(line.startsWith('data:')){ try{ const j=JSON.parse(line.slice(5)); const t=textOf(j); if(t){full+=t; res.write(t);} }catch(e){} } } }
+    res.end(); return full;
+  }
+  throw last;
 }
 function record(name, message, reply) {
   if (!process.env.RECORD_WEBHOOK_URL) return;
@@ -86,9 +113,14 @@ export default async function handler(req, res) {
   if (req.method==='OPTIONS') return res.status(204).end();
   const action = req.query?.action || 'health';
   try {
-    if (action==='health') return res.json({ok:true, service:'Dorbar Play Panda API', gemini: !!KEY, chatModel: CHAT_MODEL, version:'fast1'});
+    if (action==='health') return res.json({ok:true, service:'Dorbar Play Panda API', gemini: !!KEY, chatModel: CHAT_MODEL, version:'fast2'});
     if (!KEY) return res.status(500).json({error:'GEMINI_API_KEY missing'});
     const b = typeof req.body==='string' ? JSON.parse(req.body||'{}') : (req.body||{});
+    if (action==='chatstream') {
+      const full = await chatStream(String(b.message||''), b.history||[], b.name||'', b.gender||'', res);
+      record(b.name||'Visitor', b.message, full);
+      return;
+    }
     if (action==='chat') {
       const reply = await chatReply(String(b.message||''), b.history||[], b.name||'', b.gender||'');
       record(b.name||'Visitor', b.message, reply);
