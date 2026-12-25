@@ -40,7 +40,7 @@ function tokenBudget(message, voice) {
   if (m.length > 70) return 700;
   return 220;
 }
-const MODELS=[...new Set([CHAT_MODEL,'gemini-2.5-flash-lite','gemini-2.0-flash-lite'])];
+const MODELS=[...new Set([CHAT_MODEL,'gemini-3.1-flash-lite','gemini-3.6-flash'])];
 async function buildBody(message,history,name,gender,voice){
   history=await userHistory(name,history);
   const contents=[];
