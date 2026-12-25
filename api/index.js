@@ -49,12 +49,12 @@ async function buildBody(message,history,name,gender,voice){
   const sys=SYSTEM+(name?` User name is ${name}.`:'')+(gender&&gender!=='neutral'?` Treat user respectfully as ${gender}, never announce this.`:'');
   return {systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{temperature:0.65,maxOutputTokens:tokenBudget(message,voice),thinkingConfig:{thinkingBudget:0}}};
 }
-const retryableModel=e=>e.status===429||e.status===503||/quota|rate.?limit|resource_exhausted|overloaded/i.test(String(e.message||e));
+const retryableModel=e=>e.status===429||e.status===503||/invalid argument|quota|rate.?limit|resource_exhausted|overloaded/i.test(String(e.message||e));
 async function chatReply(message,history=[],name='',gender='',voice=false){
   const body=await buildBody(message,history,name,gender,voice);
   let last;
   for(const model of MODELS){
-    try{ return textOf(await gemini(model,body)); }
+    const b=model===CHAT_MODEL?body:(()=>{const x=JSON.parse(JSON.stringify(body));delete x.generationConfig.thinkingConfig;return x;})(); try{ return textOf(await gemini(model,b)); }
     catch(e){ last=e;
       if(/thinking/i.test(String(e.message||e))){ const b2=JSON.parse(JSON.stringify(body)); delete b2.generationConfig.thinkingConfig; return textOf(await gemini(model,b2)); }
       if(!retryableModel(e)) throw e;
@@ -66,7 +66,7 @@ async function chatStream(message,history,name,gender,res){
   const body=await buildBody(message,history,name,gender,false);
   let last;
   for(const model of MODELS){
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':KEY},body:JSON.stringify(body)});
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':KEY},body:JSON.stringify(model===CHAT_MODEL?body:(()=>{const x=JSON.parse(JSON.stringify(body));delete x.generationConfig.thinkingConfig;return x;})())});
     if(!r.ok){ const j=await r.json().catch(()=>({})); const e=new Error(j.error?.message||('Gemini '+r.status)); e.status=r.status; last=e; if(retryableModel(e)) continue; throw e; }
     res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-cache','Access-Control-Allow-Origin':'*'});
     const reader=r.body.getReader(); const dec=new TextDecoder(); let buf='',full='';
